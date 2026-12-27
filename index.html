@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roadside Traffic Pollution Monitoring</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#eef1f0;--card:#fff;--ink:#222a31;--mute:#5d6872;--line:#d5dcda;--good:#15803d;--mod:#b45309;--high:#c62828;--off:#64748b;--lane:#f2b705}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif}
+header{background:var(--ink);color:#fff;padding:20px 16px 26px;border-bottom:6px solid var(--ink);background-image:repeating-linear-gradient(90deg,var(--lane) 0 36px,transparent 36px 60px);background-size:100% 5px;background-repeat:no-repeat;background-position:bottom}
+header div,main{max-width:1080px;margin:auto}
+h1{margin:0;font-size:clamp(1.5rem,5vw,2.4rem);line-height:1.15}
+header p{margin:6px 0 0;opacity:.8}
+main{padding:16px}
+h2{font-size:1.25rem;margin:30px 0 10px}
+#status{background:var(--off);color:#fff;border-radius:10px;padding:18px 20px;box-shadow:inset 0 0 0 3px var(--off),inset 0 0 0 5px #fff}
+#status strong{display:block;font-size:2rem;font-weight:800}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
+.card,.panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+.card{border-top:6px solid var(--c,var(--off))}
+.card b{display:block;font-size:2.2rem;font-weight:800;line-height:1.2}
+.card small,.note{color:var(--mute)}
+.card span{color:var(--c,var(--mute));font-weight:600}
+table{width:100%;border-collapse:collapse}
+td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
+td:before{content:"● "}
+td:first-child:before{content:""}
+.g{color:var(--good)}.m{color:var(--mod)}.h{color:var(--high)}
+#map{height:340px;border-radius:8px;z-index:0;background:#dde3e1}
+button,input{font:inherit;padding:9px 14px;border-radius:6px;border:1px solid var(--line)}
+button{background:var(--card);color:var(--ink);cursor:pointer;font-weight:600}
+button.primary,button[aria-pressed=true]{background:var(--ink);color:#fff}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--lane);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
+input{flex:1;min-width:200px}
+.charts{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
+.chart{height:230px;position:relative}
+.err{color:var(--high);font-weight:600}
+</style>
+</head>
+<body>
+<header><div>
+<h1>Roadside Traffic Pollution Monitoring</h1>
+<p>Live air readings for SDG 11: Sustainable Cities and Communities</p>
+</div></header>
+<main>
+<section id="status" role="status"><strong id="state">Loading…</strong><span id="updated">Waiting for sensor data</span></section>
+<p id="error" class="err" role="alert"></p>
+
+<h2>Live readings</h2>
+<div class="grid" id="cards"></div>
+
+<h2>Legend</h2>
+<div class="panel">
+<table>
+<tr><th>Reading</th><th>Good</th><th>Moderate</th><th>High</th></tr>
+<tr><td>Dust (µg/m³)</td><td class="g">0–35</td><td class="m">&gt;35–150</td><td class="h">&gt;150</td></tr>
+<tr><td>CO₂-eq (ppm)</td><td class="g">&lt;700</td><td class="m">700–1000</td><td class="h">&gt;1000</td></tr>
+<tr><td>CO (ppm)</td><td class="g">&lt;9</td><td class="m">9–35</td><td class="h">&gt;35</td></tr>
+</table>
+<p class="note">Temperature and humidity show values only. These are project thresholds, not an official standard. Gas readings (CO and CO₂-equivalent) are estimates.</p>
+</div>
+
+<h2>Monitoring location</h2>
+<div id="map"></div>
+<p id="place" class="note">No location saved yet.</p>
+<div class="panel">
+<div class="row"><input id="key" type="password" placeholder="Location channel Write API key" aria-label="Location channel Write API key" autocomplete="off"><button id="save">Save key</button><button id="forget">Forget key</button></div>
+<div class="row"><button id="locate" class="primary">Update Location</button><span id="msg" role="status"></span></div>
+<small class="note">Stand beside the device, then press Update Location. Your phone’s position is published to the location channel. The key stays in this browser only.</small>
+</div>
+
+<h2>History</h2>
+<div class="row" id="ranges"></div>
+<p id="hmsg" class="note"></p>
+<div class="charts" id="charts"></div>
+
+<h2>About this project</h2>
+<div class="panel">
+<p><b>Purpose.</b> To monitor air pollution beside roads with a low-cost device, so that high-pollution moments can be seen and acted on.</p>
+<p><b>Hardware.</b> ESP32, gas sensor (CO and CO₂-equivalent estimates), GP2Y1010 dust sensor, DHT22 temperature and humidity sensor, OLED display, buzzer and LED.</p>
+<p><b>SDG 11.6.</b> By 2030, reduce the environmental impact of cities per person, with particular attention to air quality and waste management. This project supports the air quality part by collecting local roadside data.</p>
+</div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const SENSOR={id:3629885,key:'I6A6W5UJXWS3NHMP'}, LOC={id:3629892,key:'YWWONEEU46QFUVVK'};
+// name, unit, moderate-from test, high test
+const F=[
+ ['CO estimate','ppm',v=>v>=9,v=>v>35],
+ ['Dust','µg/m³',v=>v>35,v=>v>150],
+ ['Temperature','°C'],
+ ['Humidity','%'],
+ ['CO₂-eq estimate','ppm',v=>v>=700,v=>v>1000]];
+const $=id=>document.getElementById(id);
+const num=x=>x==null||String(x).trim()===''||!isFinite(x)?null:Number(x);
+const show=v=>v===null?'—':+v.toFixed(1);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let latest=null, pos=null, range=0, map, marker, charts=[];
+
+async function get(ch,query){
+  const r=await fetch(`https://api.thingspeak.com/channels/${ch.id}/feeds.json?api_key=${ch.key}&${query}`,{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  if(!r.ok) throw new Error('ThingSpeak error '+r.status);
+  const j=await r.json();
+  return j.feeds||[];
+}
+
+function level(i,v){
+  if(v===null) return ['No data','--off'];
+  if(!F[i][2]) return ['Value only','--off'];
+  return F[i][3](v)?['High','--high']:F[i][2](v)?['Moderate','--mod']:['Good','--good'];
+}
+
+function status(){
+  if(!latest) return ['Offline','--off'];
+  if(Date.now()-new Date(latest.created_at)>60000) return ['Offline','--off'];
+  const a=num(latest.field6);
+  return a===null?['Status unknown','--off']:a>=1?['Alert','--high']:['Normal','--good'];
+}
+
+function render(){
+  const [text,color]=status();
+  $('state').textContent=text;
+  $('status').style.cssText=`background:var(${color});box-shadow:inset 0 0 0 3px var(${color}),inset 0 0 0 5px #fff`;
+  $('updated').textContent=latest?'Last update: '+new Date(latest.created_at).toLocaleString('en-GB'):'No sensor data received';
+  $('cards').innerHTML=F.map((f,i)=>{
+    const v=num(latest?.['field'+(i+1)]), [l,c]=level(i,v);
+    return `<div class="card" style="--c:var(${c})">${f[0]}<b>${show(v)}</b><small>${f[1]}</small> <span>${l}</span></div>`;
+  }).join('');
+  drawMarker(color,text);
+}
+
+function drawMarker(color,text){
+  if(!map||!pos) return;
+  const html=`<b>${text}</b><br>`+F.map((f,i)=>`${f[0]}: ${show(num(latest?.['field'+(i+1)]))} ${f[1]}`).join('<br>');
+  if(!marker){
+    marker=L.circleMarker(pos,{radius:12,color:'#fff',weight:3,fillOpacity:1}).addTo(map).bindPopup(html);
+    map.setView(pos,16);
+  }
+  marker.setLatLng(pos).setStyle({fillColor:css(color)}).setPopupContent(html);
+}
+
+function setPos(lat,lon){
+  if(lat===null||lon===null||Math.abs(lat)>90||Math.abs(lon)>180) return;
+  const moved=!pos||pos[0]!==lat||pos[1]!==lon;
+  pos=[lat,lon];
+  $('place').textContent=`Location: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  if(moved&&marker) map.setView(pos,16);
+}
+
+async function history(){
+  const r=range, q=['minutes=60','minutes=360','minutes=1440&average=10','days=7&average=60'][r];
+  try{
+    const feeds=await get(SENSOR,q+'&results=8000');
+    if(r!==range) return;
+    $('hmsg').textContent=feeds.length?'':'No data in this time range.';
+    const labels=feeds.map(d=>new Date(d.created_at).toLocaleString('en-GB',r<2?{hour:'2-digit',minute:'2-digit'}:{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}));
+    charts.forEach((c,i)=>{c.data.labels=labels;c.data.datasets[0].data=feeds.map(d=>num(d['field'+(i+1)]));c.update('none')});
+  }catch(e){$('hmsg').textContent='Could not load history. Retrying in 20 seconds.'}
+}
+
+let busy=false;
+async function refresh(){
+  if(busy) return; busy=true;
+  const [s,l]=await Promise.allSettled([get(SENSOR,'results=1'),get(LOC,'results=1')]);
+  const errors=[];
+  if(s.status==='fulfilled') latest=s.value.at(-1)||null; else errors.push('sensor data');
+  if(l.status==='fulfilled'){const d=l.value.at(-1); if(d) setPos(num(d.field1),num(d.field2))} else errors.push('location');
+  $('error').textContent=errors.length?`Could not load ${errors.join(' and ')}. Check your connection; retrying in 20 seconds.`:'';
+  render(); await history(); busy=false;
+}
+
+if(window.L){
+  map=L.map('map').setView([4.2,102],6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+}else $('map').textContent='Map library could not load.';
+
+['1 hour','6 hours','24 hours','7 days'].forEach((name,i)=>{
+  const b=document.createElement('button');
+  b.textContent=name; b.setAttribute('aria-pressed',i===0);
+  b.onclick=()=>{range=i;[...$('ranges').children].forEach((x,j)=>x.setAttribute('aria-pressed',i===j));history()};
+  $('ranges').append(b);
+});
+
+if(window.Chart) charts=F.map((f,i)=>{
+  const box=document.createElement('div'); box.className='panel';
+  box.innerHTML=`<div class="chart"><canvas aria-label="${f[0]} history" role="img"></canvas></div>`;
+  $('charts').append(box);
+  const color=['#7c3aed','#8a5a2b','#c2410c','#0369a1','#0f766e'][i];
+  return new Chart(box.querySelector('canvas'),{type:'line',data:{labels:[],datasets:[{label:`${f[0]} (${f[1]})`,data:[],borderColor:color,backgroundColor:color,pointRadius:1,borderWidth:2}]},options:{maintainAspectRatio:false,scales:{x:{ticks:{maxTicksLimit:6,maxRotation:0}}}}});
+}); else $('charts').textContent='Chart library could not load.';
+
+// Location upload
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'err':''};
+$('key').value=store.get('locKey')||'';
+$('save').onclick=()=>{const k=$('key').value.trim(); if(!k) return say('Enter the Write API key first.',true); store.set('locKey',k); say('Key saved in this browser.')};
+$('forget').onclick=()=>{store.del('locKey');$('key').value='';say('Key removed.')};
+
+$('locate').onclick=()=>{
+  const key=$('key').value.trim(), wait=Math.ceil((15000-(Date.now()-(+store.get('lastSend')||0)))/1000);
+  if(!key) return say('Enter the location channel Write API key first.',true);
+  if(wait>0) return say(`ThingSpeak allows one update every 15 seconds. Try again in ${wait} s.`,true);
+  if(!navigator.geolocation) return say('This browser does not support location.',true);
+  $('locate').disabled=true; say('Getting your location…');
+  const done=(t,bad)=>{say(t,bad);$('locate').disabled=false};
+  navigator.geolocation.getCurrentPosition(async p=>{
+    const lat=+p.coords.latitude.toFixed(6), lon=+p.coords.longitude.toFixed(6);
+    try{
+      store.set('lastSend',Date.now());
+      const r=await fetch(`https://api.thingspeak.com/update?api_key=${encodeURIComponent(key)}&field1=${lat}&field2=${lon}`,{signal:AbortSignal.timeout(12000)});
+      const id=(await r.text()).trim();
+      if(!r.ok||!(+id>0)) return done('ThingSpeak rejected the update. Check the Write key, wait 15 seconds and try again.',true);
+      // Confirm the key belongs to the location channel
+      const d=(await get(LOC,'results=1')).at(-1);
+      if(!d||d.entry_id<+id) return done('Sent, but it has not appeared in the location channel. Check that this is the Write key for channel '+LOC.id+'.',true);
+      store.set('locKey',key); setPos(lat,lon); render();
+      done(`Location saved (accuracy about ${Math.round(p.coords.accuracy)} m).`);
+    }catch(e){done('Could not reach ThingSpeak. Check your internet connection and try again.',true)}
+  },e=>done({1:'Location permission denied. Allow location for this site in your browser settings, then try again.',2:'Your position is unavailable. Turn on GPS and try again.',3:'Getting your location timed out. Move to an open area and try again.'}[e.code]||'Could not get your location.',true),
+  {enableHighAccuracy:true,timeout:15000,maximumAge:0});
+};
+
+render(); refresh();
+setInterval(refresh,20000);
+setInterval(render,5000); // switches to Offline on time
+</script>
+</body>
+</html>
