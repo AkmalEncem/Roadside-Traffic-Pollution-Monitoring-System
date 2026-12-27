@@ -203,9 +203,29 @@ $('key').value=store.get('locKey')||'';
 $('save').onclick=()=>{const k=$('key').value.trim(); if(!k) return say('Enter the Write API key first.',true); store.set('locKey',k); say('Key saved in this browser.')};
 $('forget').onclick=()=>{store.del('locKey');$('key').value='';say('Key removed.')};
 
+// Show this phone's own position (no key needed, nothing is uploaded)
+let me;
+function showMe(p){
+  if(!map) return;
+  const at=[p.coords.latitude,p.coords.longitude];
+  if(!me){
+    me=L.circleMarker(at,{radius:8,color:'#fff',weight:3,fillColor:'#2563eb',fillOpacity:1}).addTo(map).bindPopup('Your phone');
+    if(!pos) map.setView(at,16);
+  }else me.setLatLng(at);
+}
+const geoError=e=>say({1:'Location permission denied. Allow location for this site in your browser settings, then reload.',2:'Your position is unavailable. Turn on GPS and try again.',3:'Getting your location timed out. Try again.'}[e.code]||'Could not get your location.',true);
+if(navigator.geolocation) navigator.geolocation.watchPosition(showMe,geoError,{enableHighAccuracy:true,timeout:20000});
+
 $('locate').onclick=()=>{
   const key=$('key').value.trim(), wait=Math.ceil((15000-(Date.now()-(+store.get('lastSend')||0)))/1000);
-  if(!key) return say('Enter the location channel Write API key first.',true);
+  if(!key){
+    if(!navigator.geolocation) return say('This browser does not support location.',true);
+    say('Getting your location…');
+    return navigator.geolocation.getCurrentPosition(p=>{
+      showMe(p); if(map) map.setView([p.coords.latitude,p.coords.longitude],16);
+      say('Your phone is shown in blue. To save it as the device location, enter the Write key and press Update Location again.');
+    },geoError,{enableHighAccuracy:true,timeout:15000});
+  }
   if(wait>0) return say(`ThingSpeak allows one update every 15 seconds. Try again in ${wait} s.`,true);
   if(!navigator.geolocation) return say('This browser does not support location.',true);
   $('locate').disabled=true; say('Getting your location…');
