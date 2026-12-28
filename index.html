@@ -41,6 +41,15 @@ input{flex:1;min-width:200px}
 .charts{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,540px),1fr))}
 .chart{height:300px;position:relative}
 .err{color:var(--high);font-weight:600}
+/* 500-sample data collection */
+.prog{height:16px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:4px 0 10px}
+#bar{height:100%;width:0;background:var(--mod);transition:width .4s}
+#bar.done{background:var(--good)}
+#count{font-size:1.6rem;font-weight:800}
+#stats{margin:12px 0 6px}
+#stats td:before{content:""}
+#stats td,#stats th{font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
 </style>
 </head>
 <body>
@@ -54,6 +63,17 @@ input{flex:1;min-width:200px}
 
 <h2>Live readings</h2>
 <div class="grid" id="cards"></div>
+
+<h2>Data collection (500 samples)</h2>
+<div class="panel">
+<div><span id="count">0 / 500</span> samples recorded <span id="eta" class="note"></span></div>
+<div class="prog" role="progressbar" aria-label="Samples recorded" aria-valuemin="0" aria-valuemax="500" aria-valuenow="0" id="progress"><div id="bar"></div></div>
+<p id="span" class="note"></p>
+<div class="row"><button id="csv" class="primary" disabled>Download CSV</button><span id="smsg" class="note"></span></div>
+<div class="scroll"><table id="stats"></table></div>
+<p id="alerts" class="note"></p>
+<small class="note">Counts the latest 500 entries in the sensor channel. Clear the channel in ThingSpeak before starting a new 500-sample run.</small>
+</div>
 
 <h2>Legend</h2>
 <div class="panel">
@@ -174,8 +194,59 @@ async function refresh(){
   if(s.status==='fulfilled') latest=s.value.at(-1)||null; else errors.push('sensor data');
   if(l.status==='fulfilled'){const d=l.value.at(-1); if(d) setPos(num(d.field1),num(d.field2))} else errors.push('location');
   $('error').textContent=errors.length?`Could not load ${errors.join(' and ')}. Check your connection; retrying in 20 seconds.`:'';
-  render(); await history(); busy=false;
+  render(); await history(); await collection(); busy=false;
 }
+
+// ===== 500-sample data collection =====
+const TARGET=500, SEND_S=16;   // ESP32 uploads every 16 s
+let samples=[];
+const pad=n=>String(n).padStart(2,'0');
+const stamp=iso=>{const d=new Date(iso);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`};
+const dur=s=>{const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?`${h} h ${m} min`:`${m} min`};
+const fmt=v=>v===null?'—':+v.toFixed(1);
+
+async function collection(){
+  try{
+    const feeds=await get(SENSOR,'results='+TARGET);
+    samples=feeds;
+    const n=feeds.length, done=n>=TARGET;
+    $('smsg').textContent='';
+    $('count').textContent=`${Math.min(n,TARGET)} / ${TARGET}`;
+    $('bar').style.width=Math.min(100,n/TARGET*100)+'%';
+    $('bar').className=done?'done':'';
+    $('progress').setAttribute('aria-valuenow',Math.min(n,TARGET));
+    const last=feeds.at(-1), live=last&&Date.now()-new Date(last.created_at)<60000;
+    $('eta').textContent=done?'· Complete ✔':!n?'· Waiting for the first sample':live?`· About ${dur((TARGET-n)*SEND_S)} left`:'· Paused (device not sending)';
+    $('span').textContent=n?`From ${stamp(feeds[0].created_at)} to ${stamp(last.created_at)} (${dur((new Date(last.created_at)-new Date(feeds[0].created_at))/1000)})`:'';
+    $('csv').disabled=!n;
+
+    // Min / average / max for each reading, with the time the maximum happened
+    if(!n){$('stats').innerHTML='';$('alerts').textContent='';return}
+    $('stats').innerHTML='<tr><th>Reading</th><th>Min</th><th>Average</th><th>Max</th><th>Time of max</th></tr>'+F.map((f,i)=>{
+      const pts=feeds.map(d=>[num(d['field'+(i+1)]),d.created_at]).filter(p=>p[0]!==null);
+      if(!pts.length) return `<tr><td>${f[0]} (${f[1]})</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>`;
+      const vals=pts.map(p=>p[0]), max=pts.reduce((a,b)=>b[0]>a[0]?b:a);
+      const avg=vals.reduce((a,b)=>a+b,0)/vals.length;
+      return `<tr><td>${f[0]} (${f[1]})</td><td>${fmt(Math.min(...vals))}</td><td>${fmt(avg)}</td><td>${fmt(max[0])}</td><td>${new Date(max[1]).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</td></tr>`;
+    }).join('');
+    const al=feeds.filter(d=>num(d.field6)>=1).length;
+    $('alerts').textContent=`Alerts: ${al} of ${n} samples (${(al/n*100).toFixed(1)}%)`;
+  }catch(e){$('smsg').textContent='Could not load samples. Retrying in 20 seconds.'}
+}
+
+$('csv').onclick=()=>{
+  if(!samples.length) return;
+  const q=v=>`"${String(v).replace(/"/g,'""')}"`;
+  const head=['Sample','Time','Entry ID',...F.map(f=>`${f[0]} (${f[1]})`),'Alert (1 = yes)'];
+  const rows=samples.map((d,i)=>[i+1,stamp(d.created_at),d.entry_id,...F.map((f,j)=>num(d['field'+(j+1)])??''),num(d.field6)??'']);
+  const csv='\ufeff'+[head,...rows].map(r=>r.map(q).join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download=`pollution_${samples.length}_samples.csv`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  $('smsg').textContent=`Downloaded ${samples.length} samples.`;
+};
 
 if(window.L){
   map=L.map('map').setView([4.2,102],6);
