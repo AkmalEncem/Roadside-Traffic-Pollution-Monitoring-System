@@ -82,8 +82,10 @@ input{flex:1;min-width:200px}
 <tr><td>Dust (µg/m³)</td><td class="g">0–35</td><td class="m">&gt;35–150</td><td class="h">&gt;150</td></tr>
 <tr><td>CO₂-eq (ppm)</td><td class="g">&lt;700</td><td class="m">700–1000</td><td class="h">&gt;1000</td></tr>
 <tr><td>CO (ppm)</td><td class="g">&lt;9</td><td class="m">9–35</td><td class="h">&gt;35</td></tr>
+<tr><th></th><th>Normal</th><th>Warm</th><th>Hot</th></tr>
+<tr><td>Temperature (°C)</td><td class="g">&lt;35</td><td class="m">35–37</td><td class="h">&gt;37</td></tr>
 </table>
-<p class="note">Temperature and humidity show values only. These are project thresholds, not an official standard. Gas readings (CO and CO₂-equivalent) are estimates.</p>
+<p class="note">Dust and gas bands are project thresholds, not an official standard. Gas readings (CO and CO₂-equivalent) are estimates. Temperature bands are adapted from MetMalaysia hot-weather levels (Alert: daily maximum 35–37 °C; Heatwave: 37–40 °C, each for at least 3 days in a row); here they are applied to single sensor readings. Humidity shows values only.</p>
 </div>
 
 <h2>Monitoring location</h2>
@@ -116,7 +118,7 @@ const SENSOR={id:3629885,key:'I6A6W5UJXWS3NHMP'}, LOC={id:3629892,key:'YWWONEEU4
 const F=[
  ['CO estimate','ppm',v=>v>=9,v=>v>35],
  ['Dust','µg/m³',v=>v>35,v=>v>150],
- ['Temperature','°C'],
+ ['Temperature','°C',v=>v>=35,v=>v>37,['Normal','Warm','Hot']],
  ['Humidity','%'],
  ['CO₂-eq estimate','ppm',v=>v>=700,v=>v>1000]];
 const $=id=>document.getElementById(id);
@@ -135,7 +137,8 @@ async function get(ch,query){
 function level(i,v){
   if(v===null) return ['No data','--off'];
   if(!F[i][2]) return ['Value only','--off'];
-  return F[i][3](v)?['High','--high']:F[i][2](v)?['Moderate','--mod']:['Good','--good'];
+  const [g,m,h]=F[i][4]||['Good','Moderate','High'];
+  return F[i][3](v)?[h,'--high']:F[i][2](v)?[m,'--mod']:[g,'--good'];
 }
 
 function status(){
